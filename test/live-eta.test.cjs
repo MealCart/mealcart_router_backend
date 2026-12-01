@@ -16,7 +16,7 @@ test('traffic uses actual driver coordinates and current time plus travel and se
  }};
  const service=load('services/traffic-eta.service.ts',{'./job-notification-source.service.js':{routeJob:async()=>({do_number:'DO1'})},'../db/pool.js':{pool},'../config/env.js':{env:{GOOGLE_MAPS_API_KEY:'test-key'}},'../config/delivery-messaging.js':{messaging:{DELIVERY_TIMEZONE:'Australia/Melbourne',ETA_REFRESH_SECONDS:300,ETA_MAX_REQUESTS_PER_ROUTE_DAY:120}},'../lib/delivery-events.js':clock},{fetch:async(url,options)=>{requests.push(JSON.parse(options.body));return{ok:true,json:async()=>({routes:[{legs:[{duration:'540s'},{duration:'1200s'}]}]})}},AbortSignal});
  await service.refreshTrafficEtas(now);
- assert.equal(requests[0].origin.location.latLng.latitude,7.253);assert.equal(requests[0].origin.location.latLng.longitude,80.446);assert.equal(requests[0].departureTime,now.toISOString());assert.equal(requests[0].routingPreference,'TRAFFIC_AWARE');
+ assert.equal(requests[0].origin.location.latLng.latitude,7.253);assert.equal(requests[0].origin.location.latLng.longitude,80.446);assert.equal(requests[0].departureTime,undefined);assert.equal(requests[0].routingPreference,'TRAFFIC_AWARE');
  const current=clock.localClock(now,'Australia/Melbourne').seconds;
  assert.equal(updated[0].liveEtaSeconds,current+540);assert.equal(updated[1].liveEtaSeconds,current+540+420+1200);assert.equal(updated[0].arrivalSecondsFromMidnight,28680);assert.equal(updated[0].liveEtaUpdatedAt,now.toISOString());assert.equal(updated[0].liveEtaSource,'Google traffic');assert.equal(clock.localClock(now,'Asia/Colombo').seconds,13*3600+48*60);
 });

@@ -11,7 +11,7 @@ export interface StoredMedia {id:string;filename:string;mime:string;url:string;k
 export async function removeMedia(files:StoredMedia[]){await Promise.all(files.map(f=>unlink(path.join(proofDirectory(),f.filename)).catch(()=>{})));}
 export async function saveEvidence(photos:Buffer[],signature:ProofInput['signature']):Promise<StoredMedia[]>{
  if(process.env.RENDER&&!process.env.UPLOAD_DIR)throw new ApiError(503,'UPLOAD_DISK_REQUIRED','Configure UPLOAD_DIR on the Render persistent disk before completing deliveries.');
- if(photos.length<1||photos.length>6)throw new ApiError(400,'PHOTOS_REQUIRED','Capture between 1 and 6 delivery photos.');
+ if(photos.length<1||photos.length>7)throw new ApiError(400,'PHOTOS_REQUIRED','Capture between 1 and 6 completion photos plus an optional temperature photo.');
  await mkdir(proofDirectory(),{recursive:true});const files:StoredMedia[]=[];
  const save=async(buffer:Buffer,kind:StoredMedia['kind'],mime:string)=>{const id=randomUUID(),filename=`${id}.${kind==='photo'?'jpg':'png'}`;const handle=await open(path.join(proofDirectory(),filename),'wx',0o600);files.push({id,filename,mime,kind,url:proofUrl(id)});try{await handle.writeFile(buffer);await handle.sync();}finally{await handle.close();}};
  try{
