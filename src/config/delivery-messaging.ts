@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import {z} from 'zod';
 export const messaging=z.object({
+ LIVE_ETA_ENABLED:z.enum(['true','false']).default('true').transform(v=>v==='true'),
  NOTIFICATIONS_ENABLED:z.enum(['true','false']).default('false').transform(v=>v==='true'),
  DELIVERY_TIMEZONE:z.string().default('Australia/Melbourne').refine(v=>{try{new Intl.DateTimeFormat('en',{timeZone:v});return true;}catch{return false;}},'Invalid IANA timezone'),
  NOTIFICATION_GRACE_MINUTES:z.coerce.number().int().min(1).max(180).default(60),

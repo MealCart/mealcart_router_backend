@@ -1,3 +1,4 @@
+import {startTrafficEtaWorker} from './workers/traffic-eta.js';
 import { createApp } from "./app.js";
 import { env, isDev } from "./config/env.js";
 import { logger } from "./utils/logger.js";
@@ -11,6 +12,7 @@ async function main() {
     process.exit(1);
   }
 
+  const stopTrafficEta = startTrafficEtaWorker();
   const app = createApp();
   const server = app.listen(env.PORT, () => {
     logger.info(
@@ -27,6 +29,7 @@ async function main() {
         process.exit(1);
       }
       try {
+        await stopTrafficEta();
         await closeDb();
       } catch (e) {
         logger.error({ err: e }, "Error closing DB pool");

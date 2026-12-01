@@ -6,8 +6,9 @@ import {discoverNotices,dispatchNotices} from '../services/delivery-notification
 async function palletBaseNotificationTick(){
  const c=await pool.connect();let locked=false;
  try{locked=(await c.query('SELECT pg_try_advisory_lock(740321,10) AS locked')).rows[0].locked;if(!locked)return;
-  if(messaging.NOTIFICATIONS_ENABLED){await discoverNotices();await dispatchNotices();await refreshTrafficEtas();await discoverNotices();await dispatchNotices();}
-  await c.query(`INSERT INTO mealcart_notification_worker_health(id,checked_at,last_error) VALUES(1,clock_timestamp(),$1) ON CONFLICT(id) DO UPDATE SET checked_at=EXCLUDED.checked_at,last_error=EXCLUDED.last_error`,[messaging.NOTIFICATIONS_ENABLED?'':'NOTIFICATIONS_ENABLED=false; worker is paused']);
+  if(messaging.LIVE_ETA_ENABLED)await refreshTrafficEtas();
+  if(messaging.NOTIFICATIONS_ENABLED){await discoverNotices();await dispatchNotices();}
+  await c.query(`INSERT INTO mealcart_notification_worker_health(id,checked_at,last_error) VALUES(1,clock_timestamp(),$1) ON CONFLICT(id) DO UPDATE SET checked_at=EXCLUDED.checked_at,last_error=EXCLUDED.last_error`,[messaging.NOTIFICATIONS_ENABLED||messaging.LIVE_ETA_ENABLED?'':'Notifications and live ETA are disabled']);
  }catch(error){await c.query(`INSERT INTO mealcart_notification_worker_health(id,checked_at,last_error) VALUES(1,clock_timestamp(),$1) ON CONFLICT(id) DO UPDATE SET checked_at=EXCLUDED.checked_at,last_error=EXCLUDED.last_error`,[(error as Error).message]).catch(()=>{});throw error;}finally{try{if(locked)await c.query('SELECT pg_advisory_unlock(740321,10)');}finally{c.release();}}
 }
 async function main(){
