@@ -1,3 +1,4 @@
+import {adminVehicleRouter} from './vehicle-check.routes.js';
 import {podMediaRouter} from './pod-media.routes.js';
 import {routeTransferRouter} from './route-transfer.routes.js';
 import {completionRepairRouter} from './completion-repair.routes.js';
@@ -37,6 +38,7 @@ apiRouter.use(authMiddleware);
 apiRouter.use(routeTransferRouter);
 apiRouter.use(completionRepairRouter);
 apiRouter.use(palletRouter);
+apiRouter.use(adminVehicleRouter);
 
 apiRouter.use(routeRouter);
 apiRouter.use(depotRouter);

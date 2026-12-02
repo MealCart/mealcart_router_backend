@@ -1,3 +1,4 @@
+import {assertRouteCanDelete} from '../services/vehicle-check.service.js';
 import type { RouteViaPoint } from "../types/route.types.js";
 import { ApiError } from "../types/api.types.js";
 import { pool } from "../db/pool.js";
@@ -55,6 +56,7 @@ export interface RoutePlanRow {
 }
 
 export interface RoutePlanPublic {
+  retained?:boolean;
   id: string;
   driverId: string;
   planDate: string;
@@ -72,6 +74,7 @@ export interface RoutePlanPublic {
 
 export function toPublic(row: RoutePlanRow): RoutePlanPublic {
   return {
+    retained:(row as RoutePlanRow & {retained?:boolean}).retained===true||row.stop_arrivals.some(s=>s.stopId!=='__DEPOT__'&&s.status!=='Pending'),
     id: row.public_id,
     driverId: row.driver_id,
     planDate: row.plan_date,
@@ -186,20 +189,11 @@ export async function insertRoutePlan(input: CreateRoutePlanInput): Promise<Rout
   return rows[0];
 }
 
-export async function deleteRoutePlanByPublicId(publicId: string): Promise<boolean> {
-  const { rowCount } = await pool.query(
-    `DELETE FROM route_plans WHERE public_id = $1`,
-    [publicId],
-  );
-  return (rowCount ?? 0) > 0;
+export async function deleteRoutePlanByPublicId(publicId:string):Promise<boolean>{
+ const c=await pool.connect();try{await c.query('BEGIN');const p=(await c.query('SELECT * FROM route_plans WHERE public_id=$1 FOR UPDATE',[publicId])).rows[0];if(!p){await c.query('COMMIT');return false;}await assertRouteCanDelete(c,p);await c.query('DELETE FROM route_plans WHERE public_id=$1',[publicId]);await c.query('COMMIT');return true;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }
-
-export async function deleteRoutePlansForDate(date: string): Promise<number> {
-  const { rowCount } = await pool.query(
-    `DELETE FROM route_plans WHERE plan_date = $1`,
-    [date],
-  );
-  return rowCount ?? 0;
+export async function deleteRoutePlansForDate(date:string):Promise<number>{
+ const c=await pool.connect();try{await c.query('BEGIN');const plans=(await c.query('SELECT * FROM route_plans WHERE plan_date=$1 ORDER BY public_id FOR UPDATE',[date])).rows;for(const p of plans)await assertRouteCanDelete(c,p);const result=await c.query('DELETE FROM route_plans WHERE plan_date=$1',[date]);await c.query('COMMIT');return result.rowCount??0;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }
 
 /**

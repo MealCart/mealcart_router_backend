@@ -14,7 +14,7 @@ async function context(c:PoolClient,driverId:string,planId:string,seq:number,loc
  const index=plan.stop_arrivals.findIndex((s:any)=>s.seq===seq);const stop=plan.stop_arrivals[index];
  const match=stop&&/^STP-J([1-9]\d*)$/.exec(stop.stopId);
  if(!match)throw new ApiError(400,'DELIVERY_REQUIRED','Parcel proof is available for delivery jobs only.');
- const job=(await c.query(`SELECT id,do_number,barcodes,status FROM jobs WHERE id=$1${lock?' FOR UPDATE':''}`,[match[1]])).rows[0];
+ const job=(await c.query(`SELECT id,do_number,barcodes,status,latitude,longitude FROM jobs WHERE id=$1${lock?' FOR UPDATE':''}`,[match[1]])).rows[0];
  if(!job)throw new ApiError(404,'JOB_NOT_FOUND','The assigned job is unavailable. Contact the office.');
  return{plan,stop,index,job};
 }
@@ -28,7 +28,7 @@ export async function parcelState(driverId:string,planId:string,seq:number){
  const completion=(await c.query('SELECT id,photos,signature_url,completed_at,proof_metadata FROM mealcart_delivery_completions WHERE plan_id=$1 AND plan_created_at=$2 AND stop_seq=$3',[planId,plan.created_at,seq])).rows[0];
  let expected:string[]=[],configurationError='';try{expected=codes(job);}catch(err){configurationError=(err as Error).message;}
  const recorded:{barcode:string;scanned_at:Date|string}[]=repaired&&repaired.proof_metadata?.scanMode!=='without_scanning'?(repaired.expected_barcodes??[]).map((barcode:string)=>({barcode,scanned_at:repaired.completed_at})):await scans(c,plan,seq,job.id,driverId);const known=new Map(recorded.map(r=>[r.barcode,r]));
- return{stopId:stop.stopId,doNumber:String(job.do_number??''),planCreatedAt:plan.created_at,version:plan.route_version,status:stop.status,configurationError,
+ return{locationTarget:{latitude:job.latitude==null?null:Number(job.latitude),longitude:job.longitude==null?null:Number(job.longitude)},stopId:stop.stopId,doNumber:String(job.do_number??''),planCreatedAt:plan.created_at,version:plan.route_version,status:stop.status,configurationError,
  barcodes:expected.map(barcode=>({barcode,status:known.has(barcode)?'Completed':'Pending',scannedAt:known.get(barcode)?.scanned_at??null})),
  scannedCount:expected.filter(code=>known.has(code)).length,totalCount:expected.length,
  temperatureRequired:await requiresTemperature(c,job.id),canCompleteWithoutScanning:true,
@@ -76,7 +76,7 @@ export async function completeWithProof(driverId:string,planId:string,seq:number
   }
   const recorded=await scans(c,plan,seq,job.id,driverId),set=new Set(recorded.map(r=>r.barcode));
   if(!bypass&&expected.some(code=>!set.has(code)))throw new ApiError(409,'PARCELS_MISSING',`Scan every saved parcel first (${expected.filter(code=>set.has(code)).length}/${expected.length}).`);
-  files=await saveEvidence(photos,input.signature);const allLinks=files.filter(f=>f.kind==='photo').map(f=>f.url),metadata=completionMetadata(input,allLinks,temperatureRequired),links=allLinks.slice(0,input.temperaturePhotoIndex??allLinks.length),signature=files.find(f=>f.kind==='signature')!.url;
+  files=await saveEvidence(photos,input.signature);const allLinks=files.filter(f=>f.kind==='photo').map(f=>f.url),metadata=completionMetadata(input,allLinks,temperatureRequired,job),links=allLinks.slice(0,input.temperaturePhotoIndex??allLinks.length),signature=files.find(f=>f.kind==='signature')!.url;
   const receiptRow=(await c.query(`INSERT INTO mealcart_delivery_completions(id,plan_id,plan_created_at,stop_seq,job_id,do_number,driver_id,photos,signature_url,expected_barcodes,proof_metadata) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10::jsonb,$11::jsonb) RETURNING completed_at`,[input.requestId,planId,plan.created_at,seq,job.id,String(job.do_number),driverId,JSON.stringify(links),signature,JSON.stringify(expected),JSON.stringify(metadata)])).rows[0];
   for(const f of files)await c.query('INSERT INTO mealcart_delivery_media(id,completion_id,kind,filename,mime_type) VALUES($1,$2,$3,$4,$5)',[f.id,input.requestId,f.kind,f.filename,f.mime]);
   await c.query(`UPDATE jobs SET status='completed',completion_photos=$2::jsonb,completion_signature_url=$3,completion_driver_id=$4,completion_recorded_at=$5 WHERE id=$1`,[job.id,JSON.stringify(links),signature,driverId,receiptRow.completed_at]);

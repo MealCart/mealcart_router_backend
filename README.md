@@ -1,3 +1,7 @@
+# Driver workflow update
+
+Read [DRIVER_WORKFLOW_UPDATE.md](DRIVER_WORKFLOW_UPDATE.md) for the Android changes, required database migration, daily vehicle checks, report access and deployment order.
+
 # SMS provider update
 
 Delivery SMS now uses Mobile Message. This archive contains the full routing backend. Follow [MOBILE_MESSAGE_SETUP.md](MOBILE_MESSAGE_SETUP.md) for this migration, including the three environment settings and deployment steps for the API and existing notification cron. The pallet instructions below document the earlier pallet feature.

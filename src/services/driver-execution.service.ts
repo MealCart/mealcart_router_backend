@@ -1,3 +1,4 @@
+import {requireVehicleStart} from './vehicle-check.service.js';
 import {pool} from '../db/pool.js';
 import {ApiError} from '../types/api.types.js';
 import {localClock} from '../lib/delivery-events.js';
@@ -13,6 +14,7 @@ export async function startRouteExecution(driverId:string,id:string,createdAt:st
   const p=(await c.query(`SELECT public_id,created_at,plan_date::text AS date FROM route_plans WHERE public_id=$1 AND driver_id=$2 AND status='Planned' AND created_at::timestamptz=$3::timestamptz FOR UPDATE`,[id,driverId,createdAt])).rows[0];
   if(!p)throw new ApiError(409,'ROUTE_CHANGED','Download the current route before starting');
   if(p.date!==localClock(new Date(),cfg.DELIVERY_TIMEZONE).date)throw new ApiError(409,'WRONG_DATE',`Only today's route (${cfg.DELIVERY_TIMEZONE}) can start live ETA`);
+  await requireVehicleStart(c,driverId,p.date);
   const gps=(await c.query(`SELECT driver_id FROM mealcart_driver_locations WHERE driver_id=$1 AND tracking_enabled=true AND accuracy<=100 AND captured_at>clock_timestamp()-interval '90 seconds' AND received_at>clock_timestamp()-interval '90 seconds'`,[driverId])).rows[0];
   if(!gps)throw new ApiError(409,'GPS_REQUIRED','Start location sharing on Home and wait for a fresh accurate GPS fix before starting the route');
   await c.query('UPDATE mealcart_route_execution SET ended_at=clock_timestamp() WHERE driver_id=$1 AND ended_at IS NULL AND NOT(plan_id=$2 AND plan_created_at=$3::timestamptz)',[driverId,id,createdAt]);

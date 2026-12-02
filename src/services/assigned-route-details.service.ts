@@ -20,11 +20,12 @@ export async function getAssignedRouteDetails(id: string) {
   if (collections.length) for (const row of (await client.query(`SELECT id,do_number AS "orderRef",recipient_name AS "customerName",recipient_phone AS phone,collection_address AS address,postcode,city,state,special_instructions AS notes FROM collections WHERE id=ANY($1::int[])`, [collections])).rows) details.set(`STP-C${row.id}`, {...row, jobType: 'Collection'});
   // Snapshot + job + sequence matching prevents old proof leaking into a reused plan ID.
   const receipts = (await client.query(`SELECT c.*,d.name AS driver_name FROM mealcart_delivery_completions c LEFT JOIN drivers d ON d.public_id=c.driver_id WHERE c.plan_id=$1 AND c.plan_created_at=(SELECT created_at::timestamptz FROM route_plans WHERE public_id=$1)`, [id])).rows;
+  const collectionReceipts=(await client.query(`SELECT c.*,c.collection_id AS job_id,d.name AS driver_name FROM mealcart_collection_completions c LEFT JOIN drivers d ON d.public_id=c.driver_id WHERE c.plan_id=$1 AND c.plan_created_at=(SELECT created_at::timestamptz FROM route_plans WHERE public_id=$1)`,[id])).rows;
   const stops = arrivals.filter((s: any) => s.stopId !== '__DEPOT__').map((s: any) => {
    const source = details.get(s.stopId);
-   const receipt = receipts.find((c: any) => c.stop_seq === s.seq && s.stopId === `STP-J${c.job_id}`);
+   const receipt = s.stopId.startsWith('STP-C')?collectionReceipts.find((c:any)=>c.stop_seq===s.seq&&s.stopId===`STP-C${c.job_id}`):receipts.find((c: any) => c.stop_seq === s.seq && s.stopId === `STP-J${c.job_id}`);
    return {...s, available: !!source, customerName: source?.customerName || 'Source order unavailable', orderRef: source?.orderRef || s.stopId, address: source?.address || '', postcode: source?.postcode || '', city: source?.city || '', state: source?.state || '', phone: source?.phone || '', notes: source?.notes || '', jobType: source?.jobType || (/^STP-C/.test(s.stopId) ? 'Collection' : 'Delivery'), jobStatus: source?.jobStatus || '',
-    completion: receipt ? {id: receipt.id, completedAt: receipt.completed_at, driverId: receipt.driver_id, driverName: receipt.driver_name || receipt.driver_id, photos: receipt.photos, signatureUrl: receipt.signature_url, barcodes: receipt.expected_barcodes} : null};
+    completion: receipt ? {id: receipt.id, completedAt: receipt.completed_at, driverId: receipt.driver_id, driverName: receipt.driver_name || receipt.driver_id, photos: receipt.photos, signatureUrl: receipt.signature_url, barcodes: receipt.expected_barcodes??[],...receipt.proof_metadata} : null};
   }).sort((a: any, b: any) => a.seq - b.seq);
   await client.query('COMMIT');
   return {id: plan.public_id, stops};

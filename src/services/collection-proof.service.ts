@@ -10,14 +10,14 @@ async function context(c:PoolClient,driver:string,id:string,seq:number){
  const index=plan.stop_arrivals.findIndex((s:any)=>s.seq===seq),stop=plan.stop_arrivals[index];
  const match=stop&&/^STP-C([1-9]\d*)$/.exec(stop.stopId);
  if(!match)throw new ApiError(400,'COLLECTION_REQUIRED','This is not a collection stop.');
- const job=(await c.query('SELECT id,do_number,status FROM collections WHERE id=$1 FOR UPDATE',[match[1]])).rows[0];
+ const job=(await c.query('SELECT id,do_number,status,latitude,longitude FROM collections WHERE id=$1 FOR UPDATE',[match[1]])).rows[0];
  if(!job)throw new ApiError(404,'ORDER_UNAVAILABLE','The collection is unavailable.');
  return {plan,stop,index,job};
 }
 export async function collectionProofState(driver:string,id:string,seq:number){
  const c=await pool.connect();try{await c.query('BEGIN');const {plan,stop,job}=await context(c,driver,id,seq);
  const receipt=(await c.query('SELECT * FROM mealcart_collection_completions WHERE plan_id=$1 AND plan_created_at=$2 AND stop_seq=$3 AND collection_id=$4 AND do_number=$5',[id,plan.snapshot,seq,job.id,job.do_number])).rows[0];
- const result={stopId:stop.stopId,doNumber:String(job.do_number),planCreatedAt:plan.snapshot,version:plan.route_version,status:stop.status,configurationError:'',barcodes:[],scannedCount:0,totalCount:0,proofRetryAllowed:stop.status==='Pending'&&!receipt,proof:receipt?{completionId:receipt.id,photos:receipt.photos,signatureUrl:receipt.signature_url,completedAt:receipt.completed_at,...receipt.proof_metadata}:null};
+ const result={locationTarget:{latitude:job.latitude==null?null:Number(job.latitude),longitude:job.longitude==null?null:Number(job.longitude)},stopId:stop.stopId,doNumber:String(job.do_number),planCreatedAt:plan.snapshot,version:plan.route_version,status:stop.status,configurationError:'',barcodes:[],scannedCount:0,totalCount:0,proofRetryAllowed:stop.status==='Pending'&&!receipt,proof:receipt?{completionId:receipt.id,photos:receipt.photos,signatureUrl:receipt.signature_url,completedAt:receipt.completed_at,...receipt.proof_metadata}:null};
  await c.query('COMMIT');return result;
  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }
@@ -34,7 +34,7 @@ export async function completeCollectionWithProof(driver:string,id:string,seq:nu
  if(input.offline){const at=Date.parse(input.offline.completedAt);if(at>Date.now()+300000||at<Date.parse(plan.snapshot)-86400000)throw new ApiError(409,'OFFLINE_CLOCK_INVALID','Check the phone clock; evidence is retained.');if(input.offline.expectedBarcodes.length||input.offline.scans.length)throw new ApiError(400,'COLLECTION_SCANS_NOT_ALLOWED','Collection proof does not accept parcel scans.');}
  if((await c.query('SELECT id FROM mealcart_collection_completions WHERE collection_id=$1 AND do_number=$2 LIMIT 1',[job.id,input.doNumber])).rows.length)throw new ApiError(409,'ALREADY_COMPLETED','Collection proof already exists. Office review is required.');
  validateCompletionEvidence(input,photos,false);
- files=await saveEvidence(photos,input.signature);const allLinks=files.filter(f=>f.kind==='photo').map(f=>f.url),metadata=completionMetadata(input,allLinks,false),links=allLinks.slice(0,input.temperaturePhotoIndex??allLinks.length),signature=files.find(f=>f.kind==='signature')!.url;
+ files=await saveEvidence(photos,input.signature);const allLinks=files.filter(f=>f.kind==='photo').map(f=>f.url),metadata=completionMetadata(input,allLinks,false,job),links=allLinks.slice(0,input.temperaturePhotoIndex??allLinks.length),signature=files.find(f=>f.kind==='signature')!.url;
  const receipt=(await c.query('INSERT INTO mealcart_collection_completions(id,plan_id,plan_created_at,stop_seq,collection_id,do_number,driver_id,photos,signature_url,proof_metadata) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10::jsonb) RETURNING completed_at',[input.requestId,id,plan.snapshot,seq,job.id,input.doNumber,driver,JSON.stringify(links),signature,JSON.stringify(metadata)])).rows[0];
  for(const f of files)await c.query('INSERT INTO mealcart_collection_media(id,completion_id,kind,filename,mime_type) VALUES($1,$2,$3,$4,$5)',[f.id,input.requestId,f.kind,f.filename,f.mime]);
  await c.query("UPDATE collections SET status='completed' WHERE id=$1",[job.id]);

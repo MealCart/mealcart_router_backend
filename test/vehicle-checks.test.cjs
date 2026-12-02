@@ -1,0 +1,75 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript');
+const {randomUUID}=require('node:crypto');
+const {PGlite}=require('@electric-sql/pglite');
+const root=path.resolve(__dirname,'..');
+function load(file,mocks={},cache={}){const absolute=path.resolve(root,'src',file);if(cache[absolute])return cache[absolute].exports;const module={exports:{}};cache[absolute]=module;const compiled=ts.transpileModule(fs.readFileSync(absolute,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;vm.runInNewContext(compiled,{module,exports:module.exports,require:id=>{if(id in mocks)return mocks[id];if(id.startsWith('.'))return load(path.relative(path.join(root,'src'),path.resolve(path.dirname(absolute),id.replace(/\.js$/,'.ts'))),mocks,cache);return require(id);},Buffer,Date,Intl,JSON,Math,Map,Set,console});return module.exports;}
+const location=load('lib/completion-location.ts'),checks=load('lib/vehicle-checks.ts');
+test('delivery radius boundaries, coordinate signs, missing positions and GPS quality are classified accurately',()=>{
+ const target={latitude:-37.81,longitude:144.96},now=new Date().toISOString(),capture={...target,accuracyMeters:5,capturedAt:now};
+ assert.equal(location.assessLocation(capture,target,now).status,'within_radius');
+ const lat200=target.latitude+200/6371000*180/Math.PI;
+ assert.equal(location.assessLocation({...capture,latitude:lat200-.000001},target,now).status,'within_radius');
+ assert.equal(location.assessLocation({...capture,latitude:lat200+.000001},target,now).status,'outside_radius');
+ assert.equal(location.assessLocation({...capture,accuracyMeters:150},target,now).status,'inaccurate');
+ assert.equal(location.assessLocation(capture,{latitude:null,longitude:null},now).status,'address_unavailable');
+ assert.equal(location.assessLocation(undefined,target,now).status,'unavailable');
+ assert.equal(location.assessLocation({...capture,capturedAt:'2020-01-01T00:00:00Z'},target,now).status,'unavailable');
+ assert.equal(location.coordinate(null,90),null);assert.equal(location.coordinate('',90),null);assert.equal(location.coordinate(0,90),0);assert.equal(location.coordinate(91,90),null);
+});
+test('checklists require all start photos, allow zero crates, require explanations and reject ambiguous photo ownership',()=>{
+ const answers=checks.vehicleItems('start').map((item,index)=>({id:item.id,notes:'',...(item.kind==='count'?{value:0}:item.kind==='status'?{status:'pass',...(item.id==='fuel'?{photoIndex:0}:{})}:{photoIndex:index-2})}));
+ checks.checkAnswers('start',answers,5);
+ assert.throws(()=>checks.checkAnswers('start',answers.slice(1),4),/exactly once/);
+ assert.throws(()=>checks.checkAnswers('start',answers.map(a=>a.id==='front'?{...a,photoIndex:undefined}:a),3),/photo/i);
+ assert.throws(()=>checks.checkAnswers('start',answers.map(a=>a.id==='fuel'?{...a,status:'not_applicable',notes:''}:a),5),/Explain/);
+ checks.checkAnswers('start',answers.map(a=>a.id==='fuel'?{...a,status:'not_applicable',notes:'Contractor driver'}:a),5);
+ assert.throws(()=>checks.checkAnswers('start',answers.map(a=>a.id==='right'?{...a,photoIndex:0}:a),5),/exactly one/);
+});
+test('report schema validates signatures, coordinate fields and bounded inputs',()=>{
+ const {checkInputSchema}=load('validators/vehicle-check.validator.ts');
+ assert.equal(checkInputSchema.safeParse({}).success,false);
+ const {locationCaptureSchema}=load('validators/delivery-proof.validator.ts');
+ assert.equal(locationCaptureSchema.safeParse({latitude:200,longitude:10}).success,false);
+ assert.equal(locationCaptureSchema.safeParse({latitude:1}).success,false);
+ assert.equal(locationCaptureSchema.safeParse({latitude:-37.8,longitude:144.9,accuracyMeters:0,capturedAt:new Date().toISOString(),warningAcknowledged:true}).success,true);
+});
+test('PostgreSQL reports enforce daily gates, immutable evidence, all-route links, idempotency and deletion retention',async t=>{
+ const db=new PGlite();t.after(()=>db.close());
+ await db.exec(`CREATE TABLE drivers(public_id text PRIMARY KEY,name text);
+ CREATE TABLE route_plans(public_id text PRIMARY KEY,driver_id text,plan_date date,created_at timestamptz,status text,stop_arrivals jsonb);
+ CREATE TABLE mealcart_route_execution(plan_id text,plan_created_at timestamptz,driver_id text,started_at timestamptz,ended_at timestamptz);
+ INSERT INTO drivers VALUES('D1','Driver One'),('D2','Driver Two');`);
+ const migration=fs.readFileSync(path.join(root,'migrations/020_vehicle_checks_delivery_audit.sql'),'utf8');await db.exec(migration);await db.exec(migration);
+ const zone='Australia/Melbourne',today=new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),snapshot=new Date(Date.now()-3600000).toISOString().replace('Z','000Z');
+ for(const [id,driver]of[['R1','D1'],['R2','D1'],['R3','D2']])await db.query("INSERT INTO route_plans VALUES($1,$2,$3,$4,'Planned',$5::jsonb)",[id,driver,today,snapshot,JSON.stringify([{stopId:'STP-J1',seq:1,status:'Pending'}])]);
+ const c={query:(sql,args)=>db.query(sql,args),release(){}},pool={...c,connect:async()=>c};let saves=0;
+ const service=load('services/vehicle-check.service.ts',{'../db/pool.js':{pool},'../config/delivery-messaging.js':{messaging:{DELIVERY_TIMEZONE:zone}},'./proof-storage.service.js':{saveEvidence:async photos=>{saves++;return[...photos.map(()=>{const id=randomUUID();return{id,kind:'photo',url:'https://api.test/api/proof-files/'+id,filename:id+'.jpg',mime:'image/jpeg'}}),(()=>{const id=randomUUID();return{id,kind:'signature',url:'https://api.test/api/proof-files/'+id,filename:id+'.png',mime:'image/png'}})()]},removeMedia:async()=>{}}});
+ await assert.rejects(service.requireVehicleStart(c,'D1',today),e=>e.code==='VEHICLE_CHECK_REQUIRED');
+ const signature={strokes:[Array.from({length:8},(_,i)=>[i/10,i/10])]},base={requestId:randomUUID(),expectedDriverId:'D1',planId:'R1',planCreatedAt:snapshot,date:today,phase:'start',vehicleRegistration:'MEAL01',signerName:'Driver One',recordedAt:new Date().toISOString(),signature};
+ const start={...base,answers:checks.vehicleItems('start').map((item,index)=>({id:item.id,notes:'',...(item.kind==='count'?{value:0}:item.kind==='status'?{status:'pass',...(item.id==='fuel'?{photoIndex:0}:{})}:{photoIndex:index-2})}))},photos=Array.from({length:5},()=>Buffer.from('test photo'));
+ const {checkInputSchema}=load('validators/vehicle-check.validator.ts');assert(checkInputSchema.safeParse(start).success);
+ const first=await service.submitVehicleCheck('D1',start,photos);assert.equal(first.checks.length,1);assert.equal(first.checks[0].check_date,today);assert.equal(first.checks[0].routes.length,2);assert.equal(first.checks[0].routes.some(p=>p.id==='R3'),false);
+ await service.submitVehicleCheck('D1',start,photos);assert.equal(saves,1,'Receipt replay must not write more files');
+ await assert.rejects(service.submitVehicleCheck('D2',start,photos),e=>e.code==='DRIVER_CHANGED');
+ await assert.rejects(service.submitVehicleCheck('D1',{...start,requestId:randomUUID()},photos),e=>e.code==='CHECK_EXISTS');
+ await service.requireVehicleStart(c,'D1',today);assert.equal((await db.query('SELECT count(*) AS n FROM mealcart_vehicle_check_routes')).rows[0].n,2);
+ const end={...base,requestId:randomUUID(),phase:'end',answers:checks.vehicleItems('end').map(item=>({id:item.id,notes:'',...(item.kind==='count'?{value:0}:item.kind==='status'?{status:'pass'}:{})}))};
+ await assert.rejects(service.submitVehicleCheck('D1',end,[]),e=>e.code==='STOPS_PENDING');
+ await db.query("UPDATE route_plans SET stop_arrivals=$1::jsonb WHERE driver_id='D1'",[JSON.stringify([{stopId:'STP-J1',seq:1,status:'Completed'}])]);
+ const last=await service.submitVehicleCheck('D1',end,[]);assert.equal(last.checks.length,2);assert.equal(last.endReady,true);
+ await assert.rejects(service.requireVehicleStart(c,'D1',today),e=>e.code==='DAY_CLOSED');
+ const own=await service.vehicleDay('D2',today);assert.equal(own.checks.length,0);assert.equal(own.routes.length,1);
+ const reports=await service.vehicleReports({from:today,to:today,routeId:'R1',page:1});assert.equal(reports.rows.length,2);assert(reports.rows.every(r=>r.end_received));
+ assert.equal((await service.vehicleReports({from:today,to:today,routeId:'R3',page:1})).rows.length,0);
+ for(const sql of ["DELETE FROM mealcart_vehicle_checks","UPDATE mealcart_vehicle_checks SET signer_name='Edited'","DELETE FROM mealcart_vehicle_check_routes","DELETE FROM mealcart_vehicle_check_media"])await assert.rejects(db.query(sql),/permanent records/);
+ await assert.rejects(db.query("DELETE FROM route_plans WHERE public_id='R1'"),/cannot be deleted/);
+ const plan=(await db.query("SELECT * FROM route_plans WHERE public_id='R1'")).rows[0];await assert.rejects(service.assertRouteCanDelete(c,plan),e=>e.code==='ROUTE_RETAINED');
+ await db.query("DELETE FROM route_plans WHERE public_id='R3'");assert.equal((await db.query('SELECT count(*) AS n FROM route_plans')).rows[0].n,2);
+});
+test('completion metadata requires warning acknowledgement outside 200 metres and preserves optional notes',()=>{
+ const requirements=load('services/completion-requirements.service.ts');
+ const input={recipientName:'Customer',scanMode:'without_scanning',deliveryNote:'Left with receiving manager.',location:{latitude:-37.8,longitude:144.9,accuracyMeters:5,capturedAt:new Date().toISOString(),warningAcknowledged:false}};
+ assert.throws(()=>requirements.completionMetadata(input,[],false,{latitude:-37.9,longitude:144.9}),e=>e.code==='LOCATION_WARNING_REQUIRED');
+ const result=requirements.completionMetadata({...input,location:{...input.location,warningAcknowledged:true}},[],false,{latitude:-37.9,longitude:144.9});assert.equal(result.deliveryLocation.status,'outside_radius');assert.equal(result.deliveryNote,input.deliveryNote);assert(result.deliveryLocation.distanceMetres>10000);
+ assert.equal(requirements.completionMetadata({recipientName:'Legacy iOS'},[],false).deliveryLocation.status,'unavailable');
+});

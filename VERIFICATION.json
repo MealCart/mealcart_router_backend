@@ -1,0 +1,45 @@
+{
+  "date": "2026-12-02",
+  "tests": {
+    "router": {
+      "tests": 97,
+      "pass": 96,
+      "fail": 0,
+      "skipped": 1
+    },
+    "mobile": {
+      "tests": 59,
+      "pass": 59,
+      "fail": 0,
+      "skipped": 0
+    },
+    "frontend": {
+      "tests": 20,
+      "pass": 20,
+      "fail": 0,
+      "skipped": 0
+    },
+    "booking": {
+      "tests": 77,
+      "pass": 77,
+      "fail": 0,
+      "skipped": 0
+    }
+  },
+  "totalPassed": 252,
+  "totalSkipped": 1,
+  "androidTypecheck": "passed",
+  "androidHermesBundle": "passed",
+  "routingBackendTypecheck": "passed",
+  "routingBackendBuild": "passed",
+  "routePlannerTypecheck": "passed",
+  "routePlannerBuild": "passed",
+  "databaseChecks": "Isolated PostgreSQL/PGlite: migration rerun, daily gates, immutable checks/media/route links, route deletion protection, account isolation and idempotent receipts passed.",
+  "webUIChecks": "React DOM report/filter/image-readiness/print tests passed.",
+  "limits": [
+    "Installable APK/AAB and physical-device tests were not performed.",
+    "Production services and the live database were not modified.",
+    "Chromium was unavailable; full browser testing was not performed."
+  ],
+  "appleArchive": "unchanged"
+}

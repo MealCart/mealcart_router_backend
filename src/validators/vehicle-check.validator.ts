@@ -1,0 +1,4 @@
+import {z} from 'zod';
+import {signatureSchema} from './delivery-proof.validator.js';
+export const checkInputSchema=z.object({requestId:z.string().uuid(),expectedDriverId:z.string().min(1).max(100),planId:z.string().min(1).max(100),planCreatedAt:z.string().datetime({offset:true}),date:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),phase:z.enum(['start','end']),vehicleRegistration:z.string().trim().min(1).max(30).transform(v=>v.toUpperCase()),signerName:z.string().trim().min(2).max(150),recordedAt:z.string().datetime(),signature:signatureSchema,answers:z.array(z.object({id:z.string().max(30),value:z.number().int().min(0).max(100000).optional(),status:z.enum(['pass','fail','not_applicable']).optional(),notes:z.string().trim().max(2000).default(''),photoIndex:z.number().int().min(0).max(6).optional()}).strict()).max(7)}).strict();
+export type VehicleCheckInput=z.infer<typeof checkInputSchema>;

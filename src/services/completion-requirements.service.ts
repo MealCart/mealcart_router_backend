@@ -1,3 +1,4 @@
+import {assessLocation} from '../lib/completion-location.js';
 import type {PoolClient} from 'pg';
 import type {ProofInput} from '../validators/delivery-proof.validator.js';
 import {ApiError} from '../types/api.types.js';
@@ -17,6 +18,8 @@ export function validateCompletionEvidence(input:ProofInput,photos:Buffer[],requ
  if((index===undefined)!==(input.temperatureCelsius===undefined))throw new ApiError(400,'TEMPERATURE_INCOMPLETE','Provide both the temperature reading and its photo.');
  if(required&&(index===undefined||input.temperatureCelsius===undefined))throw new ApiError(400,'TEMPERATURE_REQUIRED','This customer group requires a temperature reading and a thermometer photo.');
 }
-export function completionMetadata(input:ProofInput,links:string[],required:boolean){
- return{recipientName:input.recipientName,signatureRole:'customer',scanMode:input.scanMode??'scanned',temperatureRequired:required,...(input.temperaturePhotoIndex!==undefined?{temperatureCelsius:input.temperatureCelsius,temperaturePhotoUrl:links[input.temperaturePhotoIndex]}:{})};
+export function completionMetadata(input:ProofInput,links:string[],required:boolean,target:{latitude:unknown;longitude:unknown}={latitude:null,longitude:null}){
+ const location=assessLocation(input.location,target,input.offline?.completedAt??new Date().toISOString());
+ if(input.location&&location.status==='outside_radius'&&!location.warningAcknowledged)throw new ApiError(409,'LOCATION_WARNING_REQUIRED','You are outside the 200-metre delivery radius. Acknowledge the warning before completing.');
+ return{deliveryNote:input.deliveryNote??'',deliveryLocation:location,recipientName:input.recipientName,signatureRole:'customer',scanMode:input.scanMode??'scanned',temperatureRequired:required,...(input.temperaturePhotoIndex!==undefined?{temperatureCelsius:input.temperatureCelsius,temperaturePhotoUrl:links[input.temperaturePhotoIndex]}:{})};
 }

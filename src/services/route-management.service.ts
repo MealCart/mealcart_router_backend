@@ -1,10 +1,11 @@
+import {assertRouteCanDelete} from './vehicle-check.service.js';
 import { pool } from '../db/pool.js';
 import { ApiError } from '../types/api.types.js';
 import { toPublic, type RoutePlanRow } from '../models/route-plan.model.js';
 
 export async function listManagedRoutes(date?: string) {
  const rows = (await pool.query<RoutePlanRow & {route_depot_id: string | null}>(`
-  SELECT p.*,p.plan_date::text AS plan_date,COALESCE(p.route_depot_id,d.depot_id) AS route_depot_id
+  SELECT p.*,EXISTS(SELECT 1 FROM mealcart_vehicle_check_routes vc WHERE vc.plan_id=p.public_id AND vc.plan_created_at=p.created_at::timestamptz) OR EXISTS(SELECT 1 FROM mealcart_route_execution re WHERE re.plan_id=p.public_id AND re.plan_created_at=p.created_at::timestamptz AND re.started_at IS NOT NULL) AS retained,p.plan_date::text AS plan_date,COALESCE(p.route_depot_id,d.depot_id) AS route_depot_id
   FROM route_plans p LEFT JOIN drivers d ON d.public_id=p.driver_id
   WHERE ($1::date IS NULL OR p.plan_date=$1::date) ORDER BY p.plan_date DESC,p.public_id`, [date ?? null])).rows;
  return rows.map(row => ({...toPublic(row), routeDepotId: row.route_depot_id}));
@@ -39,7 +40,7 @@ export async function manageRoute(id: string, version: number, newDriverId?: str
    // Reuse the immutable plan snapshot but require the replacement driver to explicitly Start route.
    await c.query(`UPDATE mealcart_route_execution SET driver_id=$2,ended_at=clock_timestamp(),eta_updated_at=NULL,next_eta_at=clock_timestamp() WHERE plan_id=$1 AND plan_created_at=(SELECT created_at::timestamptz FROM route_plans WHERE public_id=$1)`,[id,newDriverId]);
   } else {
-   await c.query('DELETE FROM route_plans WHERE public_id=$1',[id]);
+   await assertRouteCanDelete(c,row);await c.query('DELETE FROM route_plans WHERE public_id=$1',[id]);
   }
   await c.query('COMMIT');
   return {id,driverId:newDriverId ?? null};

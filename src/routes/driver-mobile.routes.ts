@@ -1,3 +1,4 @@
+import {mobileVehicleRouter} from './vehicle-check.routes.js';
 import {routeExecution} from '../services/driver-execution.service.js';
 import {mobileExecutionRouter} from "./delivery-messaging.routes.js";
 import {driverKeyRouter} from './driver-key.routes.js';
@@ -37,6 +38,7 @@ driverMobileRouter.post([
  if (!execution.started_at) throw new ApiError(409, 'ROUTE_NOT_STARTED', 'Start the route before working on its stops.');
  next();
 }));
+driverMobileRouter.use(mobileVehicleRouter);
 driverMobileRouter.use(mobileExecutionRouter);
 driverMobileRouter.use(driverKeyRouter);
 driverMobileRouter.use(mobileLocationRouter);

@@ -1,3 +1,4 @@
+import {assertRouteCanDelete} from './vehicle-check.service.js';
 import {createHash,randomUUID} from 'node:crypto';
 import {pool} from '../db/pool.js';
 import {ApiError} from '../types/api.types.js';
@@ -102,6 +103,7 @@ export async function deleteSelectedRoutes(input:{requestId:string;routes:{id:st
   await c.query('LOCK TABLE route_plans IN EXCLUSIVE MODE');const again=await replay();if(again){await c.query('COMMIT');return again;}
   const plans=(await c.query('SELECT *,plan_date::text AS plan_date FROM route_plans WHERE public_id=ANY($1::text[]) ORDER BY public_id',[ids])).rows;
   if(plans.length!==ids.length||new Set(plans.map((p:any)=>p.plan_date)).size!==1||plans.some((p:any)=>input.routes.find(r=>r.id===p.public_id)?.version!==p.route_version))throw error('One of the selected routes changed or was deleted. Refresh before deleting.');
+  for(const p of plans)await assertRouteCanDelete(c,p);
   await c.query('INSERT INTO mealcart_route_transfer_events(id,actor_id,plan_date,before_routes,after_routes) VALUES($1,$2,$3,$4::jsonb,$5::jsonb)',[input.requestId,actorId,plans[0].plan_date,JSON.stringify({operation:'delete',signature,routes:plans}),JSON.stringify([])]);
   await c.query('UPDATE mealcart_route_execution SET ended_at=clock_timestamp() WHERE plan_id=ANY($1::text[]) AND ended_at IS NULL',[ids]);
   await c.query('DELETE FROM route_plans WHERE public_id=ANY($1::text[])',[ids]);await c.query('COMMIT');return{deletedIds:plans.map((p:any)=>p.public_id)};
