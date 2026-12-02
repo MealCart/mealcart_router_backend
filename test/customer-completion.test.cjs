@@ -17,20 +17,20 @@ function harness({temperatureRequired=false,barcodes=['BOX-1','BOX-2'],recorded=
  return{input,queries,validator,run:photos=>service.completeWithProof('DRV1','RP1',1,input,photos),receipt:()=>receipt,saved:()=>saved};
 }
 test('temperature group requirement blocks completion even when all parcels are scanned',async()=>{
- const h=harness({temperatureRequired:true,recorded:['BOX-1','BOX-2']});await assert.rejects(h.run([Buffer.from('delivery')]),e=>e.code==='TEMPERATURE_REQUIRED');assert.equal(h.saved(),0);assert(!h.queries.some(q=>q.sql.startsWith('UPDATE')));
+ const h=harness({temperatureRequired:true,recorded:['BOX-1','BOX-2']});await assert.rejects(h.run([Buffer.from('delivery'),Buffer.from('delivery2'),Buffer.from('delivery3')]),e=>e.code==='TEMPERATURE_REQUIRED');assert.equal(h.saved(),0);assert(!h.queries.some(q=>q.sql.startsWith('UPDATE')));
 });
 test('scan-free completion enforces temperature and records real scan state without inventing scans',async()=>{
- const h=harness({temperatureRequired:true});h.input.scanMode='without_scanning';await assert.rejects(h.run([Buffer.from('delivery')]),e=>e.code==='TEMPERATURE_REQUIRED');
- h.input.temperatureCelsius=3.5;h.input.temperaturePhotoIndex=1;const result=await h.run([Buffer.from('delivery'),Buffer.from('thermometer')]);
+ const h=harness({temperatureRequired:true});h.input.scanMode='without_scanning';await assert.rejects(h.run([Buffer.from('delivery'),Buffer.from('delivery2'),Buffer.from('delivery3')]),e=>e.code==='TEMPERATURE_REQUIRED');
+ h.input.temperatureCelsius=3.5;h.input.temperaturePhotoIndex=3;const result=await h.run([Buffer.from('delivery'),Buffer.from('delivery2'),Buffer.from('delivery3'),Buffer.from('thermometer')]);
  assert.equal(result.status,'Completed');assert.equal(result.scannedCount,0);assert(result.barcodes.every(b=>b.status==='Pending'));assert(!h.queries.some(q=>q.sql.startsWith('INSERT INTO mealcart_parcel_scans')));
- assert.deepEqual(h.receipt().photos,['photo-0']);assert.equal(h.receipt().proof_metadata.temperaturePhotoUrl,'photo-1');assert.equal(h.receipt().proof_metadata.recipientName,'Test Customer');assert.equal(h.receipt().proof_metadata.signatureRole,'customer');assert.equal(h.receipt().proof_metadata.scanMode,'without_scanning');assert.equal(result.proof.temperatureCelsius,3.5);
+ assert.deepEqual(h.receipt().photos,['photo-0','photo-1','photo-2']);assert.equal(h.receipt().proof_metadata.temperaturePhotoUrl,'photo-3');assert.equal(h.receipt().proof_metadata.recipientName,'Test Customer');assert.equal(h.receipt().proof_metadata.signatureRole,'customer');assert.equal(h.receipt().proof_metadata.scanMode,'without_scanning');assert.equal(result.proof.temperatureCelsius,3.5);
  const replay=await h.run([]);assert.equal(replay.proof.completionId,'test-receipt');assert.equal(h.saved(),1);
 });
 test('normal completion still requires every saved parcel scan',async()=>{
- const h=harness();await assert.rejects(h.run([Buffer.from('delivery')]),e=>e.code==='PARCELS_MISSING');assert.equal(h.saved(),0);
+ const h=harness();await assert.rejects(h.run([Buffer.from('delivery'),Buffer.from('delivery2'),Buffer.from('delivery3')]),e=>e.code==='PARCELS_MISSING');assert.equal(h.saved(),0);
 });
 test('jobs without usable barcodes can complete through the explicit bypass only',async()=>{
- const h=harness({barcodes:[]});await assert.rejects(h.run([Buffer.from('delivery')]),e=>e.code==='BARCODES_NOT_CONFIGURED');h.input.scanMode='without_scanning';assert.equal((await h.run([Buffer.from('delivery')])).status,'Completed');
+ const h=harness({barcodes:[]});await assert.rejects(h.run([Buffer.from('delivery'),Buffer.from('delivery2'),Buffer.from('delivery3')]),e=>e.code==='BARCODES_NOT_CONFIGURED');h.input.scanMode='without_scanning';assert.equal((await h.run([Buffer.from('delivery'),Buffer.from('delivery2'),Buffer.from('delivery3')])).status,'Completed');
 });
 test('temperature photo must be separate from at least one delivery photo',async()=>{
  const h=harness({temperatureRequired:true});h.input.scanMode='without_scanning';h.input.temperatureCelsius=0;h.input.temperaturePhotoIndex=0;await assert.rejects(h.run([Buffer.from('only-photo')]),e=>e.code==='TEMPERATURE_PHOTO_INVALID');assert.equal(h.saved(),0);

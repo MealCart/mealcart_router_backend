@@ -14,7 +14,7 @@ export function validateCompletionEvidence(input:ProofInput,photos:Buffer[],requ
  const index=input.temperaturePhotoIndex;
  if(index!==undefined&&(index!==photos.length-1||index<1))throw new ApiError(400,'TEMPERATURE_PHOTO_INVALID','Capture a separate temperature photo after your delivery photos.');
  const regular=photos.length-(index===undefined?0:1);
- if(regular<1||regular>6)throw new ApiError(400,'PHOTOS_REQUIRED','Capture 1–6 completion photos.');
+ if(regular<3||regular>6)throw new ApiError(400,'PHOTOS_REQUIRED','Capture 3–6 completion photos (the thermometer photo is separate).');
  if((index===undefined)!==(input.temperatureCelsius===undefined))throw new ApiError(400,'TEMPERATURE_INCOMPLETE','Provide both the temperature reading and its photo.');
  if(required&&(index===undefined||input.temperatureCelsius===undefined))throw new ApiError(400,'TEMPERATURE_REQUIRED','This customer group requires a temperature reading and a thermometer photo.');
 }
