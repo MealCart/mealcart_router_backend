@@ -3,14 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Mealcart backend — routing, road routes, and future APIs",
+  "description": "Mealcart backend \u2014 routing, road routes, and future APIs",
   "main": "dist/index.js",
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint src --ext .ts"
+    "lint": "eslint src --ext .ts",
+    "test": "node --test test/*.test.cjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",

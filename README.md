@@ -1,3 +1,7 @@
+# SMS provider update
+
+Delivery SMS now uses Mobile Message. This archive contains the full routing backend. Follow [MOBILE_MESSAGE_SETUP.md](MOBILE_MESSAGE_SETUP.md) for this migration, including the three environment settings and deployment steps for the API and existing notification cron. The pallet instructions below document the earlier pallet feature.
+
 # Mealcart pallet management
 
 This update adds a PostgreSQL pallet ledger, admin page, PDF statements and driver handovers. Pallet confirmations use EMAIL ONLY to BOTH the client and driver. Existing delivery SMS settings and templates are unchanged.
@@ -18,7 +22,7 @@ The setup script adds the mobile pallet router before the existing driver router
 
 Commit ALL changed/new backend files, including routes/index.ts and workers/delivery-notifications.ts, push and deploy BOTH your API service and your existing notification cron from that commit. No additional cron service is needed.
 
-Keep NOTIFICATIONS_ENABLED=true on the cron and keep the existing working SMTP settings. No new environment variables or npm dependencies are needed. Pallet emails do not call Twilio. Pallet-email processing failures are logged separately and do not prevent the existing delivery tick from completing.
+Keep NOTIFICATIONS_ENABLED=true on the cron and keep the existing working SMTP settings. The Mobile Message update adds the three SMS environment variables listed above; no new npm dependency is needed. Pallet receipts use the SMTP email channel. Pallet-email processing failures are logged separately and do not prevent the existing delivery tick from completing.
 
 ### 3. Admin frontend
 Either use the full route_planer_updated.zip supplied with this update, or merge this ZIP's frontend/src into your current frontend src. The updated prototype helper/test is included for consistency; the live pallet page reads only the server ledger.
