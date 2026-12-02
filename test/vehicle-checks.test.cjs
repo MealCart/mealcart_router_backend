@@ -17,7 +17,7 @@ test('delivery radius boundaries, coordinate signs, missing positions and GPS qu
  assert.equal(location.coordinate(null,90),null);assert.equal(location.coordinate('',90),null);assert.equal(location.coordinate(0,90),0);assert.equal(location.coordinate(91,90),null);
 });
 test('checklists require all start photos, allow zero crates, require explanations and reject ambiguous photo ownership',()=>{
- const answers=checks.vehicleItems('start').map((item,index)=>({id:item.id,notes:'',...(item.kind==='count'?{value:0}:item.kind==='status'?{status:'pass',...(item.id==='fuel'?{photoIndex:0}:{})}:{photoIndex:index-2})}));
+ const answers=checks.vehicleItems('start').map((item,index)=>({id:item.id,notes:'',...(item.kind==='count'?{value:0}:item.kind==='status'?{status:'pass',...(item.id==='fuel'?{photoIndex:0}:{})}:{photoIndex:index-1})}));
  checks.checkAnswers('start',answers,5);
  assert.throws(()=>checks.checkAnswers('start',answers.slice(1),4),/exactly once/);
  assert.throws(()=>checks.checkAnswers('start',answers.map(a=>a.id==='front'?{...a,photoIndex:undefined}:a),3),/photo/i);
@@ -46,7 +46,7 @@ test('PostgreSQL reports enforce daily gates, immutable evidence, all-route link
  const service=load('services/vehicle-check.service.ts',{'../db/pool.js':{pool},'../config/delivery-messaging.js':{messaging:{DELIVERY_TIMEZONE:zone}},'./proof-storage.service.js':{saveEvidence:async photos=>{saves++;return[...photos.map(()=>{const id=randomUUID();return{id,kind:'photo',url:'https://api.test/api/proof-files/'+id,filename:id+'.jpg',mime:'image/jpeg'}}),(()=>{const id=randomUUID();return{id,kind:'signature',url:'https://api.test/api/proof-files/'+id,filename:id+'.png',mime:'image/png'}})()]},removeMedia:async()=>{}}});
  await assert.rejects(service.requireVehicleStart(c,'D1',today),e=>e.code==='VEHICLE_CHECK_REQUIRED');
  const signature={strokes:[Array.from({length:8},(_,i)=>[i/10,i/10])]},base={requestId:randomUUID(),expectedDriverId:'D1',planId:'R1',planCreatedAt:snapshot,date:today,phase:'start',vehicleRegistration:'MEAL01',signerName:'Driver One',recordedAt:new Date().toISOString(),signature};
- const start={...base,answers:checks.vehicleItems('start').map((item,index)=>({id:item.id,notes:'',...(item.kind==='count'?{value:0}:item.kind==='status'?{status:'pass',...(item.id==='fuel'?{photoIndex:0}:{})}:{photoIndex:index-2})}))},photos=Array.from({length:5},()=>Buffer.from('test photo'));
+ const start={...base,answers:checks.vehicleItems('start').map((item,index)=>({id:item.id,notes:'',...(item.kind==='count'?{value:0}:item.kind==='status'?{status:'pass',...(item.id==='fuel'?{photoIndex:0}:{})}:{photoIndex:index-1})}))},photos=Array.from({length:5},()=>Buffer.from('test photo'));
  const {checkInputSchema}=load('validators/vehicle-check.validator.ts');assert(checkInputSchema.safeParse(start).success);
  const first=await service.submitVehicleCheck('D1',start,photos);assert.equal(first.checks.length,1);assert.equal(first.checks[0].check_date,today);assert.equal(first.checks[0].routes.length,2);assert.equal(first.checks[0].routes.some(p=>p.id==='R3'),false);
  await service.submitVehicleCheck('D1',start,photos);assert.equal(saves,1,'Receipt replay must not write more files');

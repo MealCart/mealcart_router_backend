@@ -2,7 +2,6 @@ export type CheckPhase='start'|'end';
 export type CheckItem={id:string;label:string;kind:'count'|'status'|'photo';required:boolean;help:string};
 export const vehicleItems=(phase:CheckPhase):CheckItem[]=>phase==='start'?[
  {id:'crates',label:'Number of crates taking out',kind:'count',required:true,help:'How many crates are you taking out for the day?'},
- {id:'keys',label:'Keys — store keys',kind:'status',required:true,help:'Confirm the store keys issued to you. List the stores in notes. Use Not applicable if no keys were issued.'},
  {id:'fuel',label:'Fuel card',kind:'status',required:true,help:'Photograph the fuel card and confirm its status. Contractor drivers may select Not applicable.'},
  {id:'front',label:'Vehicle front',kind:'photo',required:true,help:'Take or upload a clear photo of the vehicle front.'},
  {id:'left',label:'Vehicle left side',kind:'photo',required:true,help:'Take or upload a clear photo of the left side.'},
@@ -10,12 +9,12 @@ export const vehicleItems=(phase:CheckPhase):CheckItem[]=>phase==='start'?[
  {id:'right',label:'Vehicle right side',kind:'photo',required:true,help:'Take or upload a clear photo of the right side.'},
 ]:[
  {id:'crates',label:'Number of crates returned',kind:'count',required:true,help:'How many crates have you returned at the end of the day?'},
- {id:'keys_fuel',label:'Fuel card and shop keys',kind:'status',required:true,help:'Confirm the fuel card and keys have been returned. Explain any failure or Not applicable selection.'},
+ {id:'keys_fuel',label:'Fuel card returned',kind:'status',required:true,help:'Confirm the fuel card has been returned. Explain any failure or Not applicable selection.'},
  ...(['front','left','rear','right'] as const).map(id=>({id,label:`Vehicle ${id==='rear'?'rear':id==='front'?'front':id+' side'}`,kind:'photo' as const,required:false,help:'Add a photo and note any new damage.'})),
 ];
 export type CheckAnswer={id:string;value?:number;status?:'pass'|'fail'|'not_applicable';notes:string;photoIndex?:number};
 export function checkAnswers(phase:CheckPhase,answers:CheckAnswer[],photoCount:number){
- const items=vehicleItems(phase),ids=new Set(answers.map(a=>a.id));
+ const items=vehicleItems(phase);if(phase==='start'&&answers.some(a=>a.id==='keys'))items.push({id:'keys',label:'Store keys (legacy)',kind:'status',required:true,help:''});const ids=new Set(answers.map(a=>a.id));
  if(ids.size!==answers.length||answers.length!==items.length||answers.some(a=>!items.some(i=>i.id===a.id)))throw Error('Complete every checklist item exactly once.');
  const photos=new Set<number>();
  for(const item of items){const a=answers.find(a=>a.id===item.id)!;
