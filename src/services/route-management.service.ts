@@ -22,6 +22,10 @@ export async function manageRoute(id: string, version: number, newDriverId?: str
   const lockedDrivers = (await c.query(`SELECT public_id,status,depot_id FROM drivers WHERE public_id=ANY($1::text[]) ORDER BY public_id FOR UPDATE`, [[before.driver_id,...(newDriverId ? [newDriverId] : [])]])).rows;
   const row = (await c.query<RoutePlanRow & {route_depot_id:string|null}>(`SELECT *,plan_date::text AS plan_date FROM route_plans WHERE public_id=$1 FOR UPDATE`,[id])).rows[0];
   if (!row || row.driver_id !== before.driver_id || row.route_version !== version) throw new ApiError(409,'ROUTE_CHANGED','This route changed. Refresh it before trying again.');
+  // Check the locked snapshot before any custody, execution or audit write.
+  const realStops=row.stop_arrivals.filter(stop=>stop.stopId!=='__DEPOT__');
+  if(newDriverId&&realStops.length>0&&realStops.every(stop=>['Completed','Failed','Skipped'].includes(stop.status)))
+   throw new ApiError(409,'ROUTE_COMPLETED','Completed routes cannot be assigned to another driver.');
   if (newDriverId === row.driver_id) {await c.query('COMMIT');return {id,driverId:row.driver_id};}
   if (newDriverId) {
    const driver = lockedDrivers.find(d => d.public_id === newDriverId);
