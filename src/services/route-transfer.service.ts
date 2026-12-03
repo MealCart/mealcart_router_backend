@@ -38,6 +38,7 @@ export async function routeTransferState(ids:string[]){const s=await state(pool,
 function validate(input:TransferInput,s:Awaited<ReturnType<typeof state>>){
  const ids=input.routes.flatMap(r=>r.jobIds);if(new Set(ids).size!==ids.length)throw error('A stop cannot appear in two routes.');
  for(const r of input.routes){const p=s.plans.find((p:any)=>p.public_id===r.id);if(!p||p.route_version!==r.version)throw error('A selected route changed. Reload the editor.');
+  if(p.stop_arrivals.filter((stop:any)=>stop.stopId!=='__DEPOT__').length>0&&p.stop_arrivals.filter((stop:any)=>stop.stopId!=='__DEPOT__').every((stop:any)=>['Completed','Failed','Skipped'].includes(stop.status)))throw new ApiError(409,'ROUTE_COMPLETED','Completed routes cannot be edited or recalculated.');
   if(r.jobIds.length&&String(s.drivers.find((d:any)=>d.public_id===p.driver_id)?.status).toLowerCase()!=='active')throw error('Choose a route belonging to an active driver.');
   for(const id of r.jobIds){const owner=s.claimed.get(id);if(owner&&!input.routes.some(r=>r.id===owner))throw error(`${id} belongs to another saved route. Select that route before moving it.`);
    const locked=s.locked.get(id);if(locked&&locked.owner!==r.id)throw error('Completed, failed and scanned stops cannot move to another route.');

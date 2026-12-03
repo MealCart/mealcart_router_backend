@@ -1,9 +1,9 @@
 {
-  "change": "completed-route-driver-lock",
+  "change": "completed-route-transfer-lock and existing deletion/driver retention",
   "role": "backend",
   "date": "2026-12-03",
-  "tests": 107,
-  "passed": 106,
+  "tests": 112,
+  "passed": 111,
   "skipped": 1,
   "typecheck": "passed",
   "productionBuild": "passed",
