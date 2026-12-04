@@ -16,18 +16,19 @@ export async function notificationContext(
  jobId:number,event:string,templateId?:string,channel:NotificationChannel='SMS',source:NotificationSource='jobs',
 ){
  const table=source==='collections'?'collections':'jobs';
- const rows=(await pool.query(`SELECT to_jsonb(j) AS job,j.user_id AS customer_id,g.id AS group_id,g.status AS group_status
- FROM ${table} j LEFT JOIN mealcart_group_members m ON m.user_id::text=j.user_id::text
- LEFT JOIN mealcart_customer_groups g ON g.id=m.group_id WHERE j.id=$1`,[jobId])).rows;
+ const rows=(await pool.query(`SELECT to_jsonb(j) AS job,j.user_id AS customer_id,u.status AS customer_status,s.notifications_enabled,s.sms_enabled,s.email_enabled,s.migrated_from_group_id AS legacy_group_id
+ FROM ${table} j JOIN users u ON u.id::text=j.user_id::text AND u.role='customer'
+ LEFT JOIN mealcart_customer_settings s ON s.user_id=u.id WHERE j.id=$1`,[jobId])).rows;
  const job=rows[0];
- if(rows.length!==1||!job?.job.do_number)return{problem:'Source record or group assignment is ambiguous'};
+ if(rows.length!==1||!job?.job.do_number)return{problem:'Source record or customer account is ambiguous'};
  if(source==='jobs'){
   const matched=await jobByDoNumber(String(job.job.do_number)).catch(()=>null);
   if(matched?.id!==jobId)return{problem:'Delivery reference is ambiguous or changed',job};
  }
- if(!job.customer_id||job.group_status!=='Active')return{problem:'Source user has no active customer group',job};
- const templates=(await pool.query(`SELECT t.* FROM mealcart_message_templates t JOIN mealcart_group_templates gt ON gt.template_id=t.id
- WHERE gt.group_id=$1 AND t.event=$2 AND t.status='Active' AND t.channel=$3 AND ($4::text IS NULL OR t.id=$4)`,[job.group_id,event,channel,templateId??null])).rows;
+ if(!job.customer_id||String(job.customer_status).toLowerCase()!=='active'||job.notifications_enabled!==true)return{problem:'Customer notifications are disabled or the customer account is inactive',job};
+ if((channel==='SMS'&&!job.sms_enabled)||(channel==='Email'&&!job.email_enabled))return{problem:'This notification channel is disabled for the customer',job};
+ const templates=(await pool.query(`SELECT t.* FROM mealcart_message_templates t JOIN mealcart_customer_templates ct ON ct.template_id=t.id
+ WHERE ct.user_id::text=$1::text AND t.event=$2 AND t.status='Active' AND t.channel=$3 AND ($4::text IS NULL OR t.id=$4)`,[job.customer_id,event,channel,templateId??null])).rows;
  if(templates.length!==1)return{problem:templates.length?'Multiple assigned templates match this event and channel':'No active assigned template for this event and channel',job};
  job.source_kind=source;
  job.recipient_name=String(job.job.recipient_name??'').trim();
@@ -58,10 +59,10 @@ export async function liveJob(jobId:number,date:string,kind:NotificationSource='
 type Eligible={problem:string;job?:any;template?:any;recipient?:string;live?:any;reason?:string;lead?:number|null;schedule?:any;completion?:any};
 async function isEligible(jobId:number,event:string,date:string,now:Date,scheduleKey='',channel:NotificationChannel='SMS',source:NotificationSource='jobs'):Promise<Eligible>{
  let schedule:any=null;
- if(event===REMINDER_EVENT){if(!scheduleKey)return{problem:'Template timing reference is required'};schedule=await reminderSchedule(scheduleKey);if(!schedule?.enabled||schedule.channel!==channel)return{problem:'Reminder template is inactive or no longer selected for this group'};if(!reminderDue(schedule,date,now))return{problem:'Reminder sending window expired or not yet due'};}
+ if(event===REMINDER_EVENT){if(!scheduleKey)return{problem:'Template timing reference is required'};const owner=(await pool.query(`SELECT user_id FROM ${source==='collections'?'collections':'jobs'} WHERE id=$1`,[jobId])).rows[0];schedule=await reminderSchedule(scheduleKey,String(owner?.user_id??''));if(!schedule?.enabled||schedule.channel!==channel)return{problem:'Reminder template is inactive or no longer selected for this customer'};if(!reminderDue(schedule,date,now))return{problem:'Reminder sending window expired or not yet due'};}
  else if(![DAILY_EVENT,'Delivery ETA — One Hour','Delivery Failed','Delivery Completed'].includes(event))return{problem:'Legacy event is not automated; use a flexible reminder schedule'};
  const c=await notificationContext(jobId,event,schedule?.templateId,channel,source);if(c.problem||!c.job||!c.template)return{...c,problem:c.problem||'Template unavailable'};
- if(schedule&&schedule.groupId!==c.job.group_id)return{...c,problem:'Job is no longer in the reminder group'};
+ if(schedule&&String(schedule.customerId)!==String(c.job.customer_id))return{...c,problem:'Job no longer belongs to the reminder customer'};
  const job=c.job.job;if(["cancelled","canceled"].includes(String(job.status).toLowerCase()))return{...c,problem:"Source order was cancelled"};if(String(job.scheduled_date).slice(0,10)!==date)return{...c,problem:'Job delivery date changed'};
  if(event==='Delivery Completed'){
   if(source==='jobs'&&String(job.status).toLowerCase()!=='completed')return{...c,problem:'Job is not completed'};
@@ -102,59 +103,62 @@ function messageData(c:Eligible,date:string){
  const job=c.job.job,arrival=Number(c.live?.stop.liveEtaSeconds),name=c.job.recipient_name||'Recipient';
  return{tracking_link:"{{tracking_link}}",customer_name:name,recipient_name:name,recipient_phone:c.job.recipient_phone,recipient_email:c.job.recipient_email,order_id:String(job.do_number),driver_name:c.completion?.driver_name??c.live?.driver_name??'Mealcart driver',delivery_date:date,estimated_arrival:Number.isFinite(arrival)?`${String(Math.floor(arrival/3600)%24).padStart(2,'0')}:${String(Math.floor(arrival/60)%60).padStart(2,'0')} (${cfg.DELIVERY_TIMEZONE})`:'To be confirmed',service_type:c.job.source_kind==='collections'?'collection':'delivery',delivery_address:String(job.delivery_address??job.collection_address??''),company_name:'Mealcart',failure_reason:String(c.reason??''),completed_at:c.completion?new Intl.DateTimeFormat('en-AU',{timeZone:cfg.DELIVERY_TIMEZONE,dateStyle:'medium',timeStyle:'short'}).format(new Date(c.completion.completed_at))+' ('+cfg.DELIVERY_TIMEZONE+')':''};
 }
+async function reminderAlreadySubmitted(jobId:number,date:string,channel:string,source:NotificationSource,c:Eligible){
+ const previous=await pool.query(`SELECT 1 FROM mealcart_delivery_messages m WHERE m.source_kind=$7 AND m.job_id=$1 AND m.delivery_date=$2 AND m.channel=$3 AND m.customer_id::text=$4::text AND m.event=$5 AND m.status IN ('accepted','unknown','sending') AND (m.template_id=$6 OR m.schedule_key IN (SELECT old_schedule_id FROM mealcart_reminder_legacy_links WHERE (template_id=$6 OR ($3='Email' AND 'TPL-'||md5('email:'||template_id)=$6)) AND group_id=$8)) LIMIT 1`,[jobId,date,channel,c.job.customer_id,REMINDER_EVENT,c.template.id,source,c.job.legacy_group_id]);
+ return previous.rows.length>0;
+}
 export async function enqueueNotice(jobId:number,date:string,event:string,now=new Date(),scheduleKey='',channel:NotificationChannel='SMS',source:NotificationSource='jobs'){
  if(event===DAILY_EVENT)scheduleKey='daily';
  const c=await isEligible(jobId,event,date,now,scheduleKey,channel,source);if(c.problem)return c.problem;
- if(event===REMINDER_EVENT){const previous=await pool.query(`SELECT 1 FROM mealcart_delivery_messages m WHERE m.source_kind=$7 AND m.job_id=$1 AND m.delivery_date=$2 AND m.channel=$3 AND m.group_id=$4 AND m.event=$5 AND m.status IN ('accepted','unknown','sending') AND (m.template_id=$6 OR m.schedule_key IN (SELECT old_schedule_id FROM mealcart_reminder_legacy_links WHERE (template_id=$6 OR ($3='Email' AND 'TPL-'||md5('email:'||template_id)=$6)) AND group_id=$4)) LIMIT 1`,[jobId,date,channel,c.job.group_id,event,c.template.id,source]);if(previous.rows.length)return '';}
- try{const vars=messageData(c,date);await pool.query(`INSERT INTO mealcart_delivery_messages(id,job_id,delivery_date,event,channel,customer_id,group_id,template_id,recipient,subject,body,lead_seconds,schedule_key,do_number,recipient_source,source_kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$15) ON CONFLICT(source_kind,job_id,delivery_date,event,channel,schedule_key) DO UPDATE SET recipient=EXCLUDED.recipient,subject=EXCLUDED.subject,body=EXCLUDED.body,customer_id=EXCLUDED.customer_id,group_id=EXCLUDED.group_id,template_id=EXCLUDED.template_id,do_number=EXCLUDED.do_number,status='queued',detail='Reminder is eligible after template/group changes',attempted_at=NULL WHERE mealcart_delivery_messages.status='cancelled' AND EXCLUDED.event IN ('Scheduled Delivery Reminder','Daily Schedule Update') AND mealcart_delivery_messages.recipient_source=EXCLUDED.source_kind`,[randomUUID(),jobId,date,event,channel,c.job.customer_id,c.job.group_id,c.template.id,c.recipient,renderMessage(c.template.subject,vars),renderMessage(c.template.body,vars),c.lead??null,scheduleKey,c.job.job.do_number,source]);return'';}catch(error){return(error as Error).message;}
+ if(event===REMINDER_EVENT&&await reminderAlreadySubmitted(jobId,date,channel,source,c))return '';
+ try{const vars=messageData(c,date);await pool.query(`INSERT INTO mealcart_delivery_messages(id,job_id,delivery_date,event,channel,customer_id,group_id,template_id,recipient,subject,body,lead_seconds,schedule_key,do_number,recipient_source,source_kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$15) ON CONFLICT(source_kind,job_id,delivery_date,event,channel,schedule_key) DO UPDATE SET recipient=EXCLUDED.recipient,subject=EXCLUDED.subject,body=EXCLUDED.body,customer_id=EXCLUDED.customer_id,group_id=EXCLUDED.group_id,template_id=EXCLUDED.template_id,do_number=EXCLUDED.do_number,status='queued',detail='Reminder is eligible after template/customer changes',attempted_at=NULL WHERE mealcart_delivery_messages.status='cancelled' AND EXCLUDED.event IN ('Scheduled Delivery Reminder','Daily Schedule Update') AND mealcart_delivery_messages.recipient_source=EXCLUDED.source_kind`,[randomUUID(),jobId,date,event,channel,c.job.customer_id,null,c.template.id,c.recipient,renderMessage(c.template.subject,vars),renderMessage(c.template.body,vars),c.lead??null,scheduleKey,c.job.job.do_number,source]);return'';}catch(error){return(error as Error).message;}
 }
 export async function discoverNotices(now=new Date()){
  const clock=localClock(now,cfg.DELIVERY_TIMEZONE),schedules=await listReminderSchedules();
- const dailyTemplates=(await pool.query(`SELECT gt.group_id,t.channel,to_char(t.reminder_send_time,'HH24:MI') AS send_time
-  FROM mealcart_group_templates gt JOIN mealcart_message_templates t ON t.id=gt.template_id
-  JOIN mealcart_customer_groups g ON g.id=gt.group_id
-  WHERE t.event=$1 AND t.status='Active' AND g.status='Active'`,[DAILY_EVENT])).rows;
+ const dailyTemplates=(await pool.query(`SELECT ct.user_id AS customer_id,t.channel,to_char(t.reminder_send_time,'HH24:MI') AS send_time
+  FROM mealcart_customer_templates ct JOIN mealcart_message_templates t ON t.id=ct.template_id
+  JOIN mealcart_customer_settings s ON s.user_id=ct.user_id JOIN users u ON u.id=s.user_id
+  WHERE t.event=$1 AND t.status='Active' AND s.notifications_enabled AND u.role='customer' AND lower(u.status)='active'
+  AND ((t.channel='SMS' AND s.sms_enabled) OR (t.channel='Email' AND s.email_enabled))`,[DAILY_EVENT])).rows;
  for(const daily of dailyTemplates){
   if(!reminderDue({daysBefore:0,sendTime:daily.send_time},clock.date,now))continue;
   for(const kind of ['jobs','collections'] as const){
    const table=kind==='jobs'?'jobs':'collections';
    const records=(await pool.query(`SELECT j.id FROM ${table} j
-    JOIN mealcart_group_members m ON m.user_id::text=j.user_id::text
-    WHERE m.group_id=$1 AND j.scheduled_date=$2
+    WHERE j.user_id::text=$1::text AND j.scheduled_date=$2
      AND lower(COALESCE(j.status,'')) NOT IN ('completed','failed','cancelled','canceled')
      AND NOT EXISTS(SELECT 1 FROM mealcart_delivery_messages sent
       WHERE sent.source_kind=$3 AND sent.job_id=j.id AND sent.delivery_date=$2
        AND sent.event=$4 AND sent.channel=$5 AND sent.schedule_key='daily'
        AND sent.status<>'cancelled')`,
-    [daily.group_id,clock.date,kind,DAILY_EVENT,daily.channel])).rows;
+    [daily.customer_id,clock.date,kind,DAILY_EVENT,daily.channel])).rows;
    for(const record of records)await enqueueNotice(record.id,clock.date,DAILY_EVENT,now,'daily',daily.channel,kind);
   }
  }
  type Candidate=Awaited<ReturnType<typeof plannedJobs>>['jobs'][number];
  const cache=new Map<string,Map<string,Candidate[]>>();
- const candidates=async(date:string,groupId:string)=>{
+ const candidates=async(date:string,customerId:string)=>{
   if(!cache.has(date)){
    const {jobs:records}=await plannedJobs(date);
-   const groups=new Map<string,Candidate[]>();
+   const customers=new Map<string,Candidate[]>();
    for(const kind of ['jobs','collections'] as const){
     const byId=new Map(records.filter(record=>record.kind===kind).map(record=>[record.id,record]));
     if(!byId.size)continue;
     const table=kind==='jobs'?'jobs':'collections';
-    const {rows}=await pool.query(`SELECT j.id,m.group_id FROM ${table} j
-     JOIN mealcart_group_members m ON m.user_id::text=j.user_id::text WHERE j.id=ANY($1::integer[])`,[[...byId.keys()]]);
+    const {rows}=await pool.query(`SELECT j.id,j.user_id::text AS customer_id FROM ${table} j WHERE j.id=ANY($1::integer[])`,[[...byId.keys()]]);
     for(const row of rows){
-     const group=groups.get(row.group_id)??[];
-     group.push(byId.get(row.id)!);
-     groups.set(row.group_id,group);
+     const records=customers.get(String(row.customer_id))??[];
+     records.push(byId.get(row.id)!);
+     customers.set(String(row.customer_id),records);
     }
    }
-   cache.set(date,groups);
+   cache.set(date,customers);
   }
-  return cache.get(date)?.get(groupId)??[];
+  return cache.get(date)?.get(String(customerId))??[];
  };
  for(const schedule of schedules){if(!schedule.enabled)continue;
   // The previous local date handles a late-night send window crossing midnight.
-  for(const base of [clock.date,addDays(clock.date,-1)]){const date=addDays(base,schedule.daysBefore);if(!reminderDue(schedule,date,now))continue;for(const j of await candidates(date,schedule.groupId))await enqueueNotice(j.id,date,REMINDER_EVENT,now,schedule.id,schedule.channel,j.kind);}
+  for(const base of [clock.date,addDays(clock.date,-1)]){const date=addDays(base,schedule.daysBefore);if(!reminderDue(schedule,date,now))continue;for(const j of await candidates(date,schedule.customerId))await enqueueNotice(j.id,date,REMINDER_EVENT,now,schedule.id,schedule.channel,j.kind);}
  }
  // Filter in SQL first: idle routes and distant deliveries need no per-job lookup each minute.
  const dueEtas=(await pool.query(`SELECT s.value AS stop FROM route_plans p JOIN mealcart_route_execution e ON e.plan_id=p.public_id AND e.plan_created_at=p.created_at::timestamptz CROSS JOIN LATERAL jsonb_array_elements(p.stop_arrivals) s(value) WHERE p.status='Planned' AND p.plan_date=$1 AND e.eta_updated_at>$2::timestamptz-($3*interval '1 second') AND s.value->>'status'='Pending' AND (s.value->>'liveEtaSeconds')::numeric BETWEEN $4 AND $5`,[clock.date,now.toISOString(),Math.max(cfg.ETA_REFRESH_SECONDS*2,600),clock.seconds-900,clock.seconds+3900])).rows;
@@ -180,7 +184,8 @@ export async function dispatchNotices(now?:Date){
  const rows=(await pool.query(`SELECT *,delivery_date::text AS delivery_date FROM mealcart_delivery_messages WHERE status IN ('queued','blocked') ORDER BY created_at LIMIT 50`)).rows;
  for(const row of rows){
   const sendAt=now??new Date(),date=String(row.delivery_date).slice(0,10),context=await isEligible(row.job_id,row.event,date,sendAt,row.schedule_key,row.channel,row.source_kind);
-  if(row.recipient_source!==row.source_kind||context.problem||context.template?.id!==row.template_id||context.job?.job.do_number!==row.do_number||context.recipient!==row.recipient||context.job?.group_id!==row.group_id){await pool.query(`UPDATE mealcart_delivery_messages SET status='cancelled',detail=$2 WHERE id=$1`,[row.id,context.problem||'Job recipient, reference, group or template changed; cancelled for review']);continue;}
+  if(row.recipient_source!==row.source_kind||context.problem||context.template?.id!==row.template_id||context.job?.job.do_number!==row.do_number||context.recipient!==row.recipient||String(context.job?.customer_id)!==String(row.customer_id)){await pool.query(`UPDATE mealcart_delivery_messages SET status='cancelled',detail=$2 WHERE id=$1`,[row.id,context.problem||'Job recipient, reference, customer settings or template changed; cancelled for review']);continue;}
+  if(row.event===REMINDER_EVENT&&await reminderAlreadySubmitted(row.job_id,date,row.channel,row.source_kind,context)){await pool.query("UPDATE mealcart_delivery_messages SET status='cancelled',detail='Equivalent reminder was already submitted; duplicate cutover key suppressed' WHERE id=$1",[row.id]);continue;}
   let subject:string,body:string;try{
    const vars=messageData(context,date);
    if(/\{\{\s*tracking_link\s*\}\}/.test(context.template.subject+' '+context.template.body)){
@@ -195,5 +200,6 @@ export async function retryNotification(id:string){
  const row=(await pool.query('SELECT *,delivery_date::text AS delivery_date FROM mealcart_delivery_messages WHERE id=$1',[id])).rows[0];
  if(!row||row.recipient_source!==row.source_kind||!['failed','blocked','cancelled'].includes(row.status))throw new ApiError(409,'NO_SAFE_RETRY','Only current-job rejected, blocked or cancelled messages can be retried. Accepted, uncertain or legacy sends require review');
  const c=await isEligible(row.job_id,row.event,row.delivery_date,new Date(),row.schedule_key,row.channel,row.source_kind);if(c.problem||!c.template||!c.job)throw new ApiError(409,'NOT_READY',c.problem||'The assigned message template is unavailable');
- await pool.query("UPDATE mealcart_delivery_messages SET status='queued',detail='Staff requested safe retry',customer_id=$2,group_id=$3,template_id=$4,recipient=$5,do_number=$6 WHERE id=$1 AND status IN ('failed','blocked','cancelled')",[id,c.job.customer_id,c.job.group_id,c.template.id,c.recipient,c.job.job.do_number]);return{id};
+ if(row.event===REMINDER_EVENT&&await reminderAlreadySubmitted(row.job_id,row.delivery_date,row.channel,row.source_kind,c))throw new ApiError(409,'ALREADY_SUBMITTED','An equivalent reminder was already accepted or has an uncertain outcome.');
+ await pool.query("UPDATE mealcart_delivery_messages SET status='queued',detail='Staff requested safe retry',customer_id=$2,group_id=$3,template_id=$4,recipient=$5,do_number=$6 WHERE id=$1 AND status IN ('failed','blocked','cancelled')",[id,c.job.customer_id,null,c.template.id,c.recipient,c.job.job.do_number]);return{id};
 }

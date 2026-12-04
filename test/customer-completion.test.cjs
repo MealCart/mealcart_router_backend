@@ -3,7 +3,7 @@ function harness({temperatureRequired=false,barcodes=['BOX-1','BOX-2'],recorded=
  const queries=[],snapshot='2026-12-01T00:00:00.000000Z',plan={public_id:'RP1',driver_id:'DRV1',created_at:snapshot,route_version:1,status:'Planned',stop_arrivals:[{seq:1,stopId:'STP-J10',status:'Pending'}]},job={id:10,do_number:'DO10',barcodes,status:'pending'};
  let receipt,saved=0;const c={release(){},async query(sql,args=[]){queries.push({sql,args});
  if(sql.includes('FROM route_plans'))return{rows:[plan]};
- if(sql.includes('SELECT g.record_temperature'))return{rows:[{record_temperature:temperatureRequired}]};
+ if(sql.includes('SELECT s.record_temperature'))return{rows:[{record_temperature:temperatureRequired}]};
  if(sql.includes('FROM jobs WHERE'))return{rows:[job]};
  if(sql.includes('FROM mealcart_parcel_scans'))return{rows:recorded.map(barcode=>({barcode,scanned_at:new Date()}))};
  if(sql.startsWith('SELECT')&&sql.includes('FROM mealcart_delivery_completions'))return{rows:receipt?[receipt]:[]};
@@ -16,7 +16,7 @@ function harness({temperatureRequired=false,barcodes=['BOX-1','BOX-2'],recorded=
  const input={stopId:'STP-J10',doNumber:'DO10',version:1,requestId:'test-receipt',recipientName:'Test Customer',scanMode:'scanned',signature:{strokes:[Array.from({length:8},(_,i)=>[i/10,i/10])]}};
  return{input,queries,validator,run:photos=>service.completeWithProof('DRV1','RP1',1,input,photos),receipt:()=>receipt,saved:()=>saved};
 }
-test('temperature group requirement blocks completion even when all parcels are scanned',async()=>{
+test('customer temperature requirement blocks completion even when all parcels are scanned',async()=>{
  const h=harness({temperatureRequired:true,recorded:['BOX-1','BOX-2']});await assert.rejects(h.run([Buffer.from('delivery'),Buffer.from('delivery2'),Buffer.from('delivery3')]),e=>e.code==='TEMPERATURE_REQUIRED');assert.equal(h.saved(),0);assert(!h.queries.some(q=>q.sql.startsWith('UPDATE')));
 });
 test('scan-free completion enforces temperature and records real scan state without inventing scans',async()=>{

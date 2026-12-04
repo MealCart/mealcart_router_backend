@@ -9,13 +9,13 @@ export function reminderDue(schedule:{daysBefore:number;sendTime:string},deliver
  const difference=(Date.parse(clock.date+'T12:00:00Z')-Date.parse(intendedDate+'T12:00:00Z'))/1000+clock.seconds-intendedSeconds;
  return difference>=0&&difference<cfg.NOTIFICATION_GRACE_MINUTES*60;
 }
-// Timing belongs to the template. Group membership creates the automatic trigger.
-// There is no separate schedule record or enable switch to configure.
-const selection=`SELECT ('template:'||t.id||':'||g.id) AS id,g.id AS "groupId",t.id AS "templateId",t.name,t.channel,
+// Timing belongs to the template; each customer's selection creates its trigger.
+const selection=`SELECT ('customer-template:'||t.id||':'||s.user_id) AS id,s.user_id::text AS "customerId",t.id AS "templateId",t.name,t.channel,
  t.reminder_days_before AS "daysBefore",to_char(t.reminder_send_time,'HH24:MI') AS "sendTime",true AS enabled
- FROM mealcart_group_templates gt JOIN mealcart_message_templates t ON t.id=gt.template_id
- JOIN mealcart_customer_groups g ON g.id=gt.group_id
- WHERE t.event='Scheduled Delivery Reminder' AND t.status='Active' AND g.status='Active'
- AND t.channel IN ('SMS','Email')`;
-export async function listReminderSchedules(){return(await pool.query(selection+' ORDER BY g.id,t.id')).rows;}
-export async function reminderSchedule(key:string){return(await pool.query(selection+" AND ('template:'||t.id||':'||g.id)=$1",[key])).rows[0]??null;}
+ FROM mealcart_customer_templates ct JOIN mealcart_message_templates t ON t.id=ct.template_id
+ JOIN mealcart_customer_settings s ON s.user_id=ct.user_id JOIN users u ON u.id=s.user_id
+ WHERE t.event='Scheduled Delivery Reminder' AND t.status='Active' AND s.notifications_enabled
+ AND u.role='customer' AND lower(u.status)='active'
+ AND ((t.channel='SMS' AND s.sms_enabled) OR (t.channel='Email' AND s.email_enabled))`;
+export async function listReminderSchedules(){return(await pool.query(selection+' ORDER BY s.user_id,t.id')).rows;}
+export async function reminderSchedule(key:string,customerId:string){return(await pool.query(selection+" AND (('customer-template:'||t.id||':'||s.user_id)=$1 OR ('template:'||t.id||':'||s.migrated_from_group_id)=$1) AND s.user_id::text=$2",[key,customerId])).rows[0]??null;}

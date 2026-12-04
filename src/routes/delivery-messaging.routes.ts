@@ -56,11 +56,11 @@ adminMessagingRouter.get('/delivery-messaging/jobs',asyncHandler(async(req,res)=
    if(event===REMINDER_EVENT){
     for(const schedule of schedules){
      const c=await notificationContext(source.id,event,schedule.templateId,schedule.channel,source.kind);
-     if(c.job?.group_id===schedule.groupId)checks.push({event:schedule.name,problem:c.problem,group:schedule.groupId,channel:schedule.channel});
+     if(String(c.job?.customer_id)===String(schedule.customerId))checks.push({event:schedule.name,problem:c.problem,customer:schedule.customerId,channel:schedule.channel});
     }
    }else for(const channel of notificationChannels){
     const c=await notificationContext(source.id,event,undefined,channel,source.kind);
-    checks.push({event,problem:c.problem,group:c.job?.group_id??null,channel});
+    checks.push({event,problem:c.problem,customer:c.job?.customer_id??null,channel});
    }
   }
   result.push({id:source.id,do_number:source.doNumber,sourceKind:source.kind,planId:source.planId,checks});
